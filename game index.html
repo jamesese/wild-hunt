@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Wild Hunt</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;color:#fff}
+canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;box-shadow:0 0 4px #000}
+#scope{display:none;position:absolute;inset:0;background:radial-gradient(circle at center,transparent 27%,#000 28%)}
+#info{position:absolute;top:12px;left:16px;font-size:18px;text-shadow:0 1px 3px #000;line-height:1.6}
+#msg{position:absolute;bottom:18px;width:100%;text-align:center;font-size:22px;text-shadow:0 1px 3px #000}
+#menu{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;cursor:pointer;padding:20px}
+h1{font-size:52px;margin:0 0 10px}
+p{max-width:560px;line-height:1.6;margin:0}
+</style></head><body>
+<div id="hud"><div id="scope"></div><div id="cross"></div><div id="info"></div><div id="msg"></div></div>
+<div id="menu"><h1 id="t">WILD HUNT</h1><p id="s">Click to start. 3 minutes to bag as much game as you can.<br>WASD move · Shift sprint · Mouse aim · Left click shoot · Right click scope · R reload<br>Animals hear you: move slowly and stay quiet to get close. Long shots score more.</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const W=250,TAU=Math.PI*2,rand=(a,b)=>a+Math.random()*(b-a),$=id=>document.getElementById(id);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xa8c8e0);scene.fog=new THREE.Fog(0xa8c8e0,40,230);
+const cam=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,400);cam.rotation.order='YXZ';
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x4a6b3a,.95));
+const sun=new THREE.DirectionalLight(0xfff2d0,.8);sun.position.set(80,120,40);scene.add(sun);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(W*2,W*2),new THREE.MeshLambertMaterial({color:0x5d8a45}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const mats={},mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c}));
+const box=(p,w,h,d,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);p.add(m);return m};
+
+// Trees
+const N=240,trees=[],mm=new THREE.Matrix4();
+const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.35,.5,4,6),mat(0x5a3b22),N);
+const leaf=new THREE.InstancedMesh(new THREE.ConeGeometry(2.4,6,7),mat(0x2f6b35),N);
+for(let i=0;i<N;i++){let x,z;do{x=rand(-W,W);z=rand(-W,W)}while(Math.hypot(x,z)<14);const s=rand(.8,1.5);trees.push({x,z,s});
+ mm.makeScale(s,s,s).setPosition(x,2*s,z);trunk.setMatrixAt(i,mm);mm.makeScale(s,s,s).setPosition(x,6.5*s,z);leaf.setMatrixAt(i,mm)}
+scene.add(trunk,leaf);
+
+// Animals
+const TYPES={deer:{n:'Deer',pts:100,flee:11,walk:1.6,alert:20,s:1,w:6},stag:{n:'Trophy stag',pts:250,flee:12.5,walk:1.4,alert:28,s:1.3,w:1},rabbit:{n:'Rabbit',pts:150,flee:9,walk:1,alert:14,s:1,w:3}};
+const animals=[];
+function build(k){const g=new THREE.Group();
+ if(k==='rabbit'){const c=0xb9a78a;box(g,.5,.35,.3,c,0,.3,0);box(g,.2,.2,.2,c,.3,.42,0);box(g,.05,.25,.05,c,.32,.65,.05);box(g,.05,.25,.05,c,.32,.65,-.05);box(g,.12,.12,.12,0xffffff,-.3,.35,0)}
+ else{const c=k==='stag'?0x5a3a1c:0x9a6a3a;box(g,1.7,.9,.7,c,0,1.25,0);[[.6,.25],[.6,-.25],[-.6,.25],[-.6,-.25]].forEach(([x,z])=>box(g,.15,.9,.15,c,x,.45,z));
+  box(g,.3,.8,.3,c,.95,1.8,0).rotation.z=-.5;box(g,.5,.3,.3,c,1.3,2.15,0);box(g,.05,.5,.05,0xe8dcc0,1.2,2.5,.1);box(g,.05,.5,.05,0xe8dcc0,1.2,2.5,-.1)}
+ g.scale.setScalar(TYPES[k].s);g.rotation.order='YXZ';return g}
+function spawn(){const ks=[];for(const k in TYPES)for(let i=0;i<TYPES[k].w;i++)ks.push(k);
+ const k=ks[Math.random()*ks.length|0],g=build(k);let x,z;
+ do{const a=rand(0,TAU),r=rand(40,170);x=cam.position.x+Math.cos(a)*r;z=cam.position.z+Math.sin(a)*r}while(Math.abs(x)>W-5||Math.abs(z)>W-5);
+ g.position.set(x,0,z);const a={k,g,state:'wander',t:0,dir:rand(0,TAU),idle:false,dead:0};g.userData.a=a;scene.add(g);animals.push(a)}
+
+// State
+let yaw=0,pitch=0,locked=false,started=false,ended=false,scoped=false,noise=0,score=0,kills=0,ammo=5,reloading=false,relT=0,cd=0,time=180,msgT=0,best=0;
+try{best=+localStorage.getItem('wildhunt_best')||0}catch(e){}
+const keys={},ray=new THREE.Raycaster();ray.far=250;
+function reset(){animals.forEach(a=>scene.remove(a.g));animals.length=0;cam.position.set(0,1.7,0);yaw=pitch=0;score=kills=0;ammo=5;reloading=false;time=180;ended=false;for(let i=0;i<14;i++)spawn()}
+reset();
+
+let ac;function sound(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();const n=ac.sampleRate*.35,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);
+ for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start()}
+function say(t){$('msg').textContent=t;msgT=2.5}
+function reload(){if(reloading||ammo===5)return;reloading=true;relT=2}
+function shoot(){
+ if(!locked||ended||reloading||ammo<=0||cd>0)return;ammo--;cd=.9;sound();pitch+=.025;
+ ray.setFromCamera({x:0,y:0},cam);
+ const hits=ray.intersectObjects(animals.filter(a=>a.state!=='dead').map(a=>a.g),true);
+ if(hits.length){let o=hits[0].object;while(!o.userData.a)o=o.parent;const a=o.userData.a,d=Math.round(hits[0].distance),T=TYPES[a.k],p=T.pts+d;
+  a.state='dead';score+=p;kills++;say(`${T.n} +${p} (${d}m)`)}
+ else say('Missed');
+ animals.forEach(a=>{if(a.state==='wander'&&a.g.position.distanceTo(cam.position)<90)a.state='flee'});
+ if(ammo===0)reload()}
+function endHunt(){ended=true;if(score>best){best=score;try{localStorage.setItem('wildhunt_best',best)}catch(e){}}
+ $('t').textContent='Hunt over';$('s').textContent=`Score ${score} · Game bagged ${kills} · Best ${best}. Click to hunt again.`;document.exitPointerLock()}
+
+// Input
+$('menu').onclick=()=>{if(ended)reset();started=true;ren.domElement.requestPointerLock()};
+document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===ren.domElement;$('menu').style.display=locked?'none':'flex';
+ if(!locked&&started&&!ended){$('t').textContent='Paused';$('s').textContent='Click to resume.'}});
+addEventListener('mousemove',e=>{if(!locked)return;const s=.0022*(cam.fov/70);yaw-=e.movementX*s;pitch=Math.max(-1.4,Math.min(1.4,pitch-e.movementY*s))});
+addEventListener('mousedown',e=>{if(e.button===0)shoot();if(e.button===2)scoped=true});
+addEventListener('mouseup',e=>{if(e.button===2)scoped=false});
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyR')reload()});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)});
+
+function updPlayer(dt){
+ const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),r=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ const spd=(keys.ShiftLeft&&!scoped&&f>0)?9:scoped?1.5:4.5,l=Math.hypot(f,r)||1;
+ noise=(f||r)?spd:0;let x=cam.position.x+(-Math.sin(yaw)*f+Math.cos(yaw)*r)/l*spd*dt,z=cam.position.z+(-Math.cos(yaw)*f-Math.sin(yaw)*r)/l*spd*dt;
+ for(const t of trees){const dx=x-t.x,dz=z-t.z,d=Math.hypot(dx,dz),rad=.5*t.s+.4;if(d<rad&&d>0){x=t.x+dx/d*rad;z=t.z+dz/d*rad}}
+ x=Math.max(-W+2,Math.min(W-2,x));z=Math.max(-W+2,Math.min(W-2,z));
+ cam.position.set(x,1.7+(noise?Math.sin(performance.now()/(spd>6?120:200))*.05:0),z);cam.rotation.set(pitch,yaw,0);
+ const tf=scoped?18:70;cam.fov+=(tf-cam.fov)*Math.min(1,dt*12);cam.updateProjectionMatrix();$('scope').style.display=cam.fov<40?'block':'none'}
+function updAnimals(dt){const p=cam.position;
+ for(let i=animals.length-1;i>=0;i--){const a=animals[i],g=a.g;
+  if(a.state==='dead'){g.rotation.x=Math.min(1.5,g.rotation.x+dt*4);a.dead+=dt;if(a.dead>5){scene.remove(g);animals.splice(i,1);spawn()}continue}
+  const T=TYPES[a.k],dx=g.position.x-p.x,dz=g.position.z-p.z,d=Math.hypot(dx,dz);
+  if(a.state==='wander'){a.t-=dt;if(a.t<=0){a.t=rand(3,7);a.dir=rand(0,TAU);a.idle=Math.random()<.4}if(d<T.alert+noise*3)a.state='flee'}
+  else{a.dir=Math.atan2(dz,dx)+Math.sin(performance.now()/700+i)*.5;if(d>110){a.state='wander';a.t=0}}
+  const sp=a.state==='flee'?T.flee:(a.idle?0:T.walk);
+  g.position.x=Math.max(-W+3,Math.min(W-3,g.position.x+Math.cos(a.dir)*sp*dt));g.position.z=Math.max(-W+3,Math.min(W-3,g.position.z+Math.sin(a.dir)*sp*dt));
+  g.rotation.y=-a.dir;g.position.y=sp>0?Math.abs(Math.sin(performance.now()/(a.state==='flee'?80:200)))*.1:0}}
+
+let last=performance.now();
+(function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(locked&&!ended){updPlayer(dt);updAnimals(dt);cd=Math.max(0,cd-dt);time-=dt;if(time<=0)endHunt();
+  if(reloading){relT-=dt;if(relT<=0){reloading=false;ammo=5}}
+  if(msgT>0){msgT-=dt;if(msgT<=0)$('msg').textContent=''}}
+ const m=Math.max(0,Math.ceil(time));
+ $('info').innerHTML=`Score: ${score} &nbsp; Best: ${best}<br>Time: ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')} &nbsp; Bagged: ${kills}<br>Ammo: ${'●'.repeat(ammo)}${'○'.repeat(5-ammo)} ${reloading?'(reloading)':''}`;
+ ren.render(scene,cam)})(last);
+</script></body></html>
